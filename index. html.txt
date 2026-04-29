@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>工事写真カメラ (Photo Save)</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: sans-serif; touch-action: none; }
+        #app-container { position: relative; width: 100vw; height: 100vh; }
+        #camera { width: 100%; height: 100%; object-fit: cover; }
+        
+        /* 操作パネル */
+        #ui-layer { position: absolute; top: 10px; left: 10px; right: 10px; pointer-events: none; z-index: 1000; }
+        .control-panel { background: rgba(0,0,0,0.7); color: white; padding: 12px; border-radius: 10px; font-size: 13px; pointer-events: auto; }
+
+        /* 黒板 */
+        #blackboard {
+            position: absolute; top: 150px; left: 20px; width: 280px;
+            background: #003300; border: 4px solid #fff; color: white;
+            box-sizing: border-box; font-weight: bold; touch-action: none; transform-origin: top left;
+        }
+        .bb-row { border-bottom: 1px solid #fff; display: flex; min-height: 40px; align-items: center; }
+        .bb-row:last-child { border-bottom: none; }
+        .bb-label { width: 75px; font-size: 11px; border-right: 1px solid #fff; padding-left: 5px; background: rgba(255,255,255,0.1); }
+        .bb-value { flex: 1; padding: 5px 8px; font-size: 16px; outline: none; min-height: 24px; }
+
+        /* 撮影ボタン */
+        #shutter {
+            position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%);
+            width: 80px; height: 80px; background: #ff4444; border-radius: 50%; border: 6px solid #fff; z-index: 2000;
+        }
+
+        /* 撮影後のプレビュー画面 */
+        #preview-overlay {
+            display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+            background: rgba(0,0,0,0.9); z-index: 3000; flex-direction: column; align-items: center; justify-content: center;
+        }
+        #preview-image { max-width: 90%; max-height: 70%; border: 2px solid #fff; margin-bottom: 20px; }
+        .preview-msg { color: white; margin-bottom: 15px; text-align: center; font-size: 14px; }
+        #close-preview { padding: 12px 30px; background: #fff; border-radius: 5px; font-weight: bold; border: none; }
+    </style>
+</head>
+<body>
+
+    <div id="app-container">
+        <video id="camera" autoplay playsinline></video>
+        <div id="ui-layer">
+            <div class="control-panel">
+                サイズ: <input type="range" id="size-slider" min="0.4" max="1.8" step="0.1" value="1">
+            </div>
+        </div>
+
+        <div id="blackboard">
+            <div class="bb-row"><div class="bb-label">工事名</div><div id="val-work" class="bb-value" contenteditable="true">工事名入力</div></div>
+            <div class="bb-row"><div class="bb-label">項目1</div><div id="val-item1" class="bb-value" contenteditable="true"></div></div>
+            <div class="bb-row"><div class="bb-label">項目2</div><div id="val-item2" class="bb-value" contenteditable="true"></div></div>
+            <div class="bb-row" style="background: rgba(255,255,0,0.1);"><div class="bb-label" style="color:#ffff00;">No.</div><div id="val-item3" class="bb-value" contenteditable="true">001</div></div>
+            <div id="date-row" class="bb-row"><div class="bb-label">日付</div><div id="current-date" class="bb-value"></div></div>
+        </div>
+        <button id="shutter"></button>
+    </div>
+
+    <div id="preview-overlay">
+        <div class="preview-msg">画像を長押しして<br>「"写真"に保存」を選択してください</div>
+        <img id="preview-image">
+        <button id="close-preview">次を撮影する</button>
+    </div>
+
+    <script>
+        const video = document.getElementById('camera');
+        const blackboard = document.getElementById('blackboard');
+        const previewOverlay = document.getElementById('preview-overlay');
+        const previewImage = document.getElementById('preview-image');
+
+        // 日付
+        const d = new Date();
+        document.getElementById('current-date').innerText = `${d.getFullYear()}/${d.getMonth()+1}/${d.getDate()}`;
+
+        // カメラ
+        navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: "environment" } } })
+            .then(s => video.srcObject = s)
+            .catch(() => navigator.mediaDevices.getUserMedia({ video: true }).then(s => video.srcObject = s));
+
+        // サイズ変更・ドラッグ（省略せず実装済み）
+        document.getElementById('size-slider').oninput = (e) => blackboard.style.transform = `scale(${e.target.value})`;
+        let isDragging = false, offset = { x: 0, y: 0 };
+        blackboard.ontouchstart = (e) => { if (e.target.contenteditable === "true") return; isDragging = true; const t = e.touches[0]; offset.x = t.pageX - blackboard.offsetLeft; offset.y = t.pageY - blackboard.offsetTop; };
+        window.ontouchmove = (e) => { if (!isDragging) return; const t = e.touches[0]; blackboard.style.left = (t.pageX - offset.x) + 'px'; blackboard.style.top = (t.pageY - offset.y) + 'px'; };
+        window.ontouchend = () => isDragging = false;
+
+        // 撮影処理
+        document.getElementById('shutter').onclick = async () => {
+            const canvas = document.createElement('canvas');
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+            const bbCanvas = await html2canvas(blackboard, { backgroundColor: null, scale: 2 });
+            const rect = blackboard.getBoundingClientRect();
+            const scaleX = canvas.width / window.innerWidth;
+            const scaleY = canvas.height / window.innerHeight;
+            ctx.drawImage(bbCanvas, rect.left * scaleX, rect.top * scaleY, rect.width * scaleX, rect.height * scaleY);
+
+            // 画像をプレビュー表示（長押し保存させるため）
+            previewImage.src = canvas.toDataURL("image/png");
+            previewOverlay.style.display = 'flex';
+        };
+
+        document.getElementById('close-preview').onclick = () => {
+            previewOverlay.style.display = 'none';
+        };
+    </script>
+</body>
+</html>
